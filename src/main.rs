@@ -17,7 +17,6 @@ use tray_icon::{menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem}, Icon, Tra
 use tower_http::cors::CorsLayer;
 use windows::{
     Media::Control::{
-        GlobalSystemMediaTransportControlsSession,
         GlobalSystemMediaTransportControlsSessionManager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus,
         GlobalSystemMediaTransportControlsSessionMediaProperties,
@@ -180,6 +179,23 @@ async fn next() -> Response {
 }
 async fn previous() -> Response {
     run_media_command("previous").await
+}
+async fn set_volume(Json(req): Json<VolumeRequest>) -> Response {
+    if !req.volume.is_finite() {
+        return (StatusCode::BAD_REQUEST, "Volume must be a finite number between 0 and 1").into_response();
+    }
+    match tokio::task::spawn_blocking(move || set_master_volume(req.volume)).await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Could not set Windows master volume: {e}")).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+async fn toggle_mute() -> Response {
+    match tokio::task::spawn_blocking(toggle_master_mute).await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Could not toggle Windows mute: {e}")).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }
 async fn seek(Json(req): Json<SeekRequest>) -> Response {
     match tokio::task::spawn_blocking(move || {
