@@ -38,7 +38,7 @@ The server listens on port **8080**. To stop it, close the console window or pre
 
 - Windows' current GSMTC media session is used; app-level session selection is intentionally omitted.
 - Apps must publish a Windows media session for metadata and media commands to work.
-- Artwork is not yet extracted; the UI currently shows a placeholder.
+- Album artwork is read from the active Windows media session thumbnail when the player supplies one.
 - Session position and seek behaviour depend on the player. Some browsers and players do not report a usable timeline.
 - Volume controls the Windows default multimedia output device, not an individual app.
 
@@ -48,4 +48,4 @@ This first version is intended for a trusted home LAN. It binds to all network i
 
 ## Stack
 
-Rust, Tokio, Axum, WebSocket, Windows GSMTC, Windows Core Audio, HTML/CSS/JavaScript.
+Rust, Tokio, Axum, WebSocket, Windows GSMTC, Windows Core Audio, Tao, tray-icon, HTML/CSS/JavaScript.
