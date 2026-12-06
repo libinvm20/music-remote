@@ -1,5 +1,3 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 use anyhow::Result;
 use axum::{
     extract::{ws::{Message, WebSocket, WebSocketUpgrade}, State},
@@ -8,7 +6,7 @@ use axum::{
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio::sync::broadcast;
 use tower_http::cors::CorsLayer;
 use windows::{
@@ -18,10 +16,10 @@ use windows::{
         GlobalSystemMediaTransportControlsSessionPlaybackStatus,
         GlobalSystemMediaTransportControlsSessionMediaProperties,
     },
-    Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED},
+    Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED, CLSCTX_ALL},
     Win32::Media::Audio::{
         eRender, eMultimedia, IMMDeviceEnumerator, MMDeviceEnumerator,
-        IAudioEndpointVolume, CLSCTX_ALL,
+        IAudioEndpointVolume,
     },
     Win32::System::Com::CoCreateInstance,
 };
@@ -94,21 +92,21 @@ async fn status() -> Json<NowPlaying> {
     Json(tokio::task::spawn_blocking(read_now_playing).await.unwrap_or_default())
 }
 async fn play_pause() -> impl IntoResponse {
-    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TryTogglePlayPause())).await;
+    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TryTogglePlayPause()?.get().map(|_| ()))).await;
     "ok"
 }
 async fn next() -> impl IntoResponse {
-    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TrySkipNext())).await;
+    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TrySkipNext()?.get().map(|_| ()))).await;
     "ok"
 }
 async fn previous() -> impl IntoResponse {
-    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TrySkipPrevious())).await;
+    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TrySkipPrevious()?.get().map(|_| ()))).await;
     "ok"
 }
 async fn seek(Json(req): Json<SeekRequest>) -> impl IntoResponse {
     let _ = tokio::task::spawn_blocking(move || with_session(|s| {
         let ticks = (req.position_seconds.max(0.0) * 10_000_000.0) as i64;
-        s.TryChangePlaybackPosition(ticks)
+        s.TryChangePlaybackPosition(ticks)?.get().map(|_| ())
     })).await;
     "ok"
 }
