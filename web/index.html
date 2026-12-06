@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#100d19"><title>Music Remote</title>
+<style>
+:root{color-scheme:dark;--bg:#100d19;--panel:#1c1729;--purple:#a78bfa;--muted:#a69bb9}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 0,#35214f 0,transparent 55%),var(--bg);font-family:Inter,system-ui,sans-serif;color:#fff;display:flex;justify-content:center;padding:24px 18px}
+main{width:min(100%,430px);display:flex;flex-direction:column;gap:22px}.top{display:flex;justify-content:space-between;align-items:center}.brand{font-weight:750;letter-spacing:.3px}.pill{font-size:12px;color:#c6b8d9;background:#ffffff12;border:1px solid #ffffff18;padding:7px 11px;border-radius:99px}
+.art{width:100%;aspect-ratio:1;border-radius:25px;background:linear-gradient(145deg,#35224c,#171326);box-shadow:0 22px 60px #0008;display:grid;place-items:center;overflow:hidden}.art img{width:100%;height:100%;object-fit:cover}.note{font-size:100px;opacity:.65}
+.track{display:flex;justify-content:space-between;gap:12px;align-items:center}.meta{min-width:0}.title{font-size:23px;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.artist{color:var(--muted);margin-top:5px}.state{font-size:11px;color:var(--purple);text-transform:uppercase;letter-spacing:1px}
+input[type=range]{width:100%;accent-color:var(--purple);cursor:pointer}.times{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-top:2px}
+.controls{display:flex;align-items:center;justify-content:center;gap:26px}.controls button{border:0;background:none;color:#eee;font-size:27px;cursor:pointer}.controls .play{width:70px;height:70px;border-radius:50%;background:var(--purple);color:#170f26;font-size:30px;box-shadow:0 8px 28px #8b5cf666}
+.volume{background:#ffffff0b;border:1px solid #ffffff12;border-radius:18px;padding:16px;display:flex;align-items:center;gap:13px}.volume span{font-size:18px}.volume input{flex:1}
+.foot{text-align:center;color:#81758f;font-size:11px}
+</style>
+</head>
+<body><main>
+<header class="top"><div class="brand">♫ Music Remote</div><div class="pill" id="connection">Connecting…</div></header>
+<div class="art" id="art"><div class="note">♫</div></div>
+<section class="track"><div class="meta"><div class="title" id="title">Nothing playing</div><div class="artist" id="artist">Start music on your PC</div></div><div class="state" id="state">Idle</div></section>
+<section><input id="seek" type="range" min="0" max="100" value="0"><div class="times"><span id="current">0:00</span><span id="duration">0:00</span></div></section>
+<div class="controls"><button aria-label="Previous" onclick="command('/api/previous')">⏮</button><button class="play" id="play" aria-label="Play or pause" onclick="command('/api/play-pause')">▶</button><button aria-label="Next" onclick="command('/api/next')">⏭</button></div>
+<div class="volume"><span id="volIcon">🔊</span><input id="volume" type="range" min="0" max="100" value="65"><span id="volValue">65%</span></div>
+<div class="foot">Connected to your PC over local Wi-Fi</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);let duration=0,dragging=false;
+function fmt(n){n=Math.max(0,Math.floor(n||0));return Math.floor(n/60)+':'+String(n%60).padStart(2,'0')}
+async function command(url,body){try{await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined})}catch(e){}}
+function update(d){$('title').textContent=d.title||'Nothing playing';$('artist').textContent=[d.artist,d.album].filter(Boolean).join(' • ')||'Start music on your PC';$('state').textContent=d.status||'Idle';$('play').textContent=d.status==='Playing'?'Ⅱ':'▶';duration=d.duration_seconds||0;$('duration').textContent=fmt(duration);if(!dragging){$('seek').value=duration?d.position_seconds/duration*100:0;$('current').textContent=fmt(d.position_seconds)}$('connection').textContent=d.available?'PC connected':'No media session';}
+async function poll(){try{const r=await fetch('/api/status');update(await r.json())}catch(e){$('connection').textContent='Reconnecting…'}}
+setInterval(poll,1000);poll();
+$('seek').addEventListener('input',()=>{dragging=true;$('current').textContent=fmt(Number($('seek').value)/100*duration)});
+$('seek').addEventListener('change',()=>{command('/api/seek',{position_seconds:Number($('seek').value)/100*duration});dragging=false});
+$('volume').addEventListener('input',e=>{$('volValue').textContent=e.target.value+'%';$('volIcon').textContent=Number(e.target.value)===0?'🔇':'🔊'});
+$('volume').addEventListener('change',e=>command('/api/volume',{volume:Number(e.target.value)/100}));
+$('volIcon').addEventListener('click',()=>command('/api/mute'));
+</script></body></html>
