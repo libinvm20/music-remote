@@ -19,8 +19,8 @@ use windows::{
     Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED, CLSCTX_ALL},
     Win32::Media::Audio::{
         eRender, eMultimedia, IMMDeviceEnumerator, MMDeviceEnumerator,
-        IAudioEndpointVolume,
     },
+    Win32::Media::Audio::Endpoints::IAudioEndpointVolume,
     Win32::System::Com::CoCreateInstance,
 };
 
@@ -92,21 +92,21 @@ async fn status() -> Json<NowPlaying> {
     Json(tokio::task::spawn_blocking(read_now_playing).await.unwrap_or_default())
 }
 async fn play_pause() -> impl IntoResponse {
-    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TryTogglePlayPause()?.get().map(|_| ()))).await;
+    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TryTogglePlayPauseAsync()?.get().map(|_| ()))).await;
     "ok"
 }
 async fn next() -> impl IntoResponse {
-    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TrySkipNext()?.get().map(|_| ()))).await;
+    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TrySkipNextAsync()?.get().map(|_| ()))).await;
     "ok"
 }
 async fn previous() -> impl IntoResponse {
-    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TrySkipPrevious()?.get().map(|_| ()))).await;
+    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TrySkipPreviousAsync()?.get().map(|_| ()))).await;
     "ok"
 }
 async fn seek(Json(req): Json<SeekRequest>) -> impl IntoResponse {
     let _ = tokio::task::spawn_blocking(move || with_session(|s| {
         let ticks = (req.position_seconds.max(0.0) * 10_000_000.0) as i64;
-        s.TryChangePlaybackPosition(ticks)?.get().map(|_| ())
+        s.TryChangePlaybackPositionAsync(ticks)?.get().map(|_| ())
     })).await;
     "ok"
 }
