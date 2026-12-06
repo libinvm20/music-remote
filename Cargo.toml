@@ -11,11 +11,13 @@ tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.5", features = ["cors", "fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+base64 = "0.22"
 local-ip-address = "0.6"
 windows = { version = "0.58", features = [
   "Media_Control",
   "Foundation",
   "Foundation_Collections",
+  "Storage_Streams",
   "Win32_Foundation",
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
