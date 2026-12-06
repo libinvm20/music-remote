@@ -28,11 +28,12 @@ Every push to `main` runs **Actions → Build Windows EXE**. Open the successful
 ## Run
 
 1. Run `music-remote-windows-x64.exe` on your Windows PC.
-2. Allow it through Windows Defender Firewall on **Private networks** when prompted.
-3. The console prints your local URL, for example `http://192.168.1.20:8080`.
-4. Connect your Android phone to the same Wi-Fi and open that URL.
+2. The app starts in the Windows system tray (notification area) with a purple music-note icon.
+3. Right-click the tray icon and choose **Open Music Remote** to open the local dashboard in your browser.
+4. Choose **Show phone address** to display the PC's LAN URL. Open that address on your phone while connected to the same Wi-Fi.
+5. Choose **Exit Music Remote** to stop the web server and close the tray app.
 
-The server listens on port **8080**. To stop it, close the console window or press Ctrl+C.
+The server listens on port **8080**. The release build runs without a console window and stays in the tray until you exit it.
 
 ## Current limitations
 
