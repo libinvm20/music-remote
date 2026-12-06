@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use anyhow::Result;
 use axum::{
     extract::{ws::{Message, WebSocket, WebSocketUpgrade}, State},
@@ -8,8 +10,10 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use std::{sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration, process::Command};
 use tokio::sync::broadcast;
+use tao::{event_loop::{ControlFlow, EventLoopBuilder}, platform::windows::EventLoopBuilderExtWindows};
+use tray_icon::{menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem}, Icon, TrayIconBuilder};
 use tower_http::cors::CorsLayer;
 use windows::{
     Media::Control::{
@@ -81,11 +85,87 @@ async fn main() -> Result<()> {
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:8080").await?;
     let ip = local_ip_address::local_ip().unwrap_or("127.0.0.1".parse()?);
-    println!("Music Remote is running: http://{ip}:8080");
-    println!("Open this address on your phone while connected to the same Wi-Fi.");
-    println!("Press Ctrl+C to stop.");
-    axum::serve(listener, app).await?;
+    let local_url = format!("http://{ip}:8080");
+    let desktop_url = "http://127.0.0.1:8080".to_string();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    run_tray(local_url, desktop_url)?;
     Ok(())
+}
+
+
+fn make_tray_icon() -> tray_icon::Result<Icon> {
+    let mut rgba = vec![0u8; 32 * 32 * 4];
+    for y in 0..32 {
+        for x in 0..32 {
+            let dx = x as i32 - 16;
+            let dy = y as i32 - 16;
+            let offset = (y * 32 + x) * 4;
+            if dx * dx + dy * dy <= 15 * 15 {
+                rgba[offset..offset + 4].copy_from_slice(&[139, 92, 246, 255]);
+            }
+        }
+    }
+    // Small white music-note glyph.
+    let mut pixel = |x: usize, y: usize| {
+        let i = (y * 32 + x) * 4;
+        rgba[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+    };
+    for y in 7..23 { for x in 19..22 { pixel(x, y); } }
+    for y in 7..10 { for x in 19..27 { pixel(x, y); } }
+    for y in 10..13 { for x in 22..27 { pixel(x, y); } }
+    for y in 19..23 { for x in 11..14 { pixel(x, y); } }
+    for y in 17..21 { for x in 11..18 { pixel(x, y); } }
+    Icon::from_rgba(rgba, 32, 32)
+}
+
+fn run_tray(phone_url: String, desktop_url: String) -> Result<()> {
+    let mut builder = EventLoopBuilder::new();
+    builder.with_any_thread(true);
+    let event_loop = builder.build();
+
+    let menu = Menu::new();
+    let open_item = MenuItem::new("Open Music Remote", true, None);
+    let phone_item = MenuItem::new("Show phone address", true, None);
+    let quit_item = MenuItem::new("Exit Music Remote", true, None);
+    menu.append_items(&[
+        &open_item,
+        &phone_item,
+        &PredefinedMenuItem::separator(),
+        &quit_item,
+    ])?;
+
+    let open_id = open_item.id().clone();
+    let phone_id = phone_item.id().clone();
+    let quit_id = quit_item.id().clone();
+
+    let _tray = TrayIconBuilder::new()
+        .with_icon(make_tray_icon()?)
+        .with_tooltip("Music Remote — running in background")
+        .with_menu(Box::new(menu))
+        .build()?;
+
+    event_loop.run(move |_event, _target, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        while let Ok(event) = MenuEvent::receiver().try_recv() {
+            if event.id == open_id {
+                let _ = Command::new("cmd")
+                    .args(["/C", "start", "", &desktop_url])
+                    .spawn();
+            } else if event.id == phone_id {
+                let message = format!("Open this address on your phone (same Wi-Fi):\\n{phone_url}");
+                let _ = Command::new("powershell")
+                    .args(["-NoProfile", "-Command", &format!(
+                        "Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('{}','Music Remote')",
+                        message.replace("'", "''")
+                    )])
+                    .spawn();
+            } else if event.id == quit_id {
+                std::process::exit(0);
+            }
+        }
+    });
 }
 
 async fn index() -> Html<&'static str> {
