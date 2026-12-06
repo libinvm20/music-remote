@@ -1,11 +1,13 @@
 use anyhow::Result;
 use axum::{
     extract::{ws::{Message, WebSocket, WebSocketUpgrade}, State},
-    response::{Html, IntoResponse},
+    response::{Html, IntoResponse, Response},
     routing::{get, post},
+    http::StatusCode,
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::broadcast;
 use tower_http::cors::CorsLayer;
@@ -22,6 +24,7 @@ use windows::{
     },
     Win32::Media::Audio::Endpoints::IAudioEndpointVolume,
     Win32::System::Com::CoCreateInstance,
+    Storage::Streams::DataReader,
 };
 
 #[derive(Clone)]
@@ -91,49 +94,65 @@ async fn index() -> Html<&'static str> {
 async fn status() -> Json<NowPlaying> {
     Json(tokio::task::spawn_blocking(read_now_playing).await.unwrap_or_default())
 }
-async fn play_pause() -> impl IntoResponse {
-    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TryTogglePlayPauseAsync()?.get().map(|_| ()))).await;
-    "ok"
+async fn play_pause() -> Response {
+    run_media_command("play_pause").await
 }
-async fn next() -> impl IntoResponse {
-    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TrySkipNextAsync()?.get().map(|_| ()))).await;
-    "ok"
+async fn next() -> Response {
+    run_media_command("next").await
 }
-async fn previous() -> impl IntoResponse {
-    let _ = tokio::task::spawn_blocking(|| with_session(|s| s.TrySkipPreviousAsync()?.get().map(|_| ()))).await;
-    "ok"
+async fn previous() -> Response {
+    run_media_command("previous").await
 }
-async fn seek(Json(req): Json<SeekRequest>) -> impl IntoResponse {
-    let _ = tokio::task::spawn_blocking(move || with_session(|s| {
+async fn seek(Json(req): Json<SeekRequest>) -> Response {
+    match tokio::task::spawn_blocking(move || {
+        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?;
+        let session = manager.GetCurrentSession()?;
         let ticks = (req.position_seconds.max(0.0) * 10_000_000.0) as i64;
-        s.TryChangePlaybackPositionAsync(ticks)?.get().map(|_| ())
-    })).await;
-    "ok"
+        let accepted = session.TryChangePlaybackPositionAsync(ticks)?.get()?;
+        if accepted { Ok(()) } else { anyhow::bail!("The active player does not support seeking") }
+    }).await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }
-async fn set_volume(Json(req): Json<VolumeRequest>) -> impl IntoResponse {
-    let _ = tokio::task::spawn_blocking(move || set_master_volume(req.volume)).await;
-    "ok"
+async fn run_media_command(command: &'static str) -> Response {
+    match tokio::task::spawn_blocking(move || media_command(command)).await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }
-async fn toggle_mute() -> impl IntoResponse {
-    let _ = tokio::task::spawn_blocking(toggle_master_mute).await;
-    "ok"
+fn media_command(command: &str) -> Result<()> {
+    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+    let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?;
+    let session = manager.GetCurrentSession()
+        .map_err(|_| anyhow::anyhow!("Windows did not report an active media session. Start playback in Spotify, Firefox, VLC, or another media app first."))?;
+    let accepted = match command {
+        "play_pause" => session.TryTogglePlayPauseAsync()?.get()?,
+        "next" => session.TrySkipNextAsync()?.get()?,
+        "previous" => session.TrySkipPreviousAsync()?.get()?,
+        _ => anyhow::bail!("Unknown media command"),
+    };
+    if !accepted {
+        anyhow::bail!("The active media player does not support this command");
+    }
+    Ok(())
 }
 async fn websocket(ws: WebSocketUpgrade, State(state): State<Arc<AppState>>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| websocket_loop(socket, state.updates.subscribe()))
 }
 async fn websocket_loop(mut socket: WebSocket, mut rx: broadcast::Receiver<String>) {
-    while let Ok(message) = rx.recv().await {
-        if socket.send(Message::Text(message)).await.is_err() { break; }
+    loop {
+        match rx.recv().await {
+            Ok(message) => {
+                if socket.send(Message::Text(message)).await.is_err() { break; }
+            }
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => break,
+        }
     }
-}
-
-fn with_session<F>(f: F) -> Result<()>
-where F: FnOnce(&GlobalSystemMediaTransportControlsSession) -> windows::core::Result<()> {
-    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
-    let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?;
-    let session = manager.GetCurrentSession()?;
-    f(&session)?;
-    Ok(())
 }
 
 fn read_now_playing() -> NowPlaying {
@@ -160,15 +179,35 @@ fn read_now_playing() -> NowPlaying {
         let end = timeline.EndTime()?.Duration as f64 / 10_000_000.0;
         let current = timeline.Position()?.Duration as f64 / 10_000_000.0;
 
+        let artwork = read_artwork(&props);
         Ok(NowPlaying {
             title, artist, album, status: status_text,
-            artwork: None,
+            artwork,
             position_seconds: (current - start).max(0.0),
             duration_seconds: (end - start).max(0.0),
             available: true,
         })
     })();
     result.unwrap_or_default()
+}
+
+
+fn read_artwork(
+    props: &GlobalSystemMediaTransportControlsSessionMediaProperties
+) -> Option<String> {
+    let thumbnail = props.Thumbnail().ok()?;
+    let stream = thumbnail.OpenReadAsync().ok()?.get().ok()?;
+    let size = stream.Size().ok()?;
+    if size == 0 || size > 8 * 1024 * 1024 { return None; }
+    let input = stream.GetInputStreamAt(0).ok()?;
+    let reader = DataReader::CreateDataReader(&input).ok()?;
+    reader.LoadAsync(size as u32).ok()?.get().ok()?;
+    let mut bytes = vec![0u8; size as usize];
+    reader.ReadBytes(&mut bytes).ok()?;
+    let mime = stream.ContentType().ok().map(|v| v.to_string())
+        .filter(|v| v.starts_with("image/"))
+        .unwrap_or_else(|| "image/jpeg".to_string());
+    Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
 fn endpoint_volume() -> windows::core::Result<IAudioEndpointVolume> {
