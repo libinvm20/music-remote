@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::{sync::Arc, time::Duration, process::Command};
 use tokio::sync::broadcast;
-use tao::{event_loop::{ControlFlow, EventLoopBuilder}, platform::windows::EventLoopBuilderExtWindows};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tray_icon::{menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem}, Icon, TrayIconBuilder};
 use tower_http::cors::CorsLayer;
 use windows::{
@@ -95,7 +95,7 @@ async fn main() -> Result<()> {
 }
 
 
-fn make_tray_icon() -> tray_icon::Result<Icon> {
+fn make_tray_icon() -> Result<Icon> {
     let mut rgba = vec![0u8; 32 * 32 * 4];
     for y in 0..32 {
         for x in 0..32 {
@@ -117,13 +117,11 @@ fn make_tray_icon() -> tray_icon::Result<Icon> {
     for y in 10..13 { for x in 22..27 { pixel(x, y); } }
     for y in 19..23 { for x in 11..14 { pixel(x, y); } }
     for y in 17..21 { for x in 11..18 { pixel(x, y); } }
-    Icon::from_rgba(rgba, 32, 32)
+    Ok(Icon::from_rgba(rgba, 32, 32)?)
 }
 
 fn run_tray(phone_url: String, desktop_url: String) -> Result<()> {
-    let mut builder = EventLoopBuilder::new();
-    builder.with_any_thread(true);
-    let event_loop = builder.build();
+    let event_loop = EventLoopBuilder::new().build();
 
     let menu = Menu::new();
     let open_item = MenuItem::new("Open Music Remote", true, None);
