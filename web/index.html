@@ -25,12 +25,13 @@ input[type=range]{width:100%;accent-color:var(--purple);cursor:pointer}.times{di
 <div class="foot">Connected to your PC over local Wi-Fi</div>
 </main>
 <script>
-const $=id=>document.getElementById(id);let duration=0,dragging=false;
+const $=id=>document.getElementById(id);let duration=0,dragging=false,lastArtwork=null,socket=null,retryTimer=null;
 function fmt(n){n=Math.max(0,Math.floor(n||0));return Math.floor(n/60)+':'+String(n%60).padStart(2,'0')}
-async function command(url,body){try{await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined})}catch(e){}}
-function update(d){$('title').textContent=d.title||'Nothing playing';$('artist').textContent=[d.artist,d.album].filter(Boolean).join(' • ')||'Start music on your PC';$('state').textContent=d.status||'Idle';$('play').textContent=d.status==='Playing'?'Ⅱ':'▶';duration=d.duration_seconds||0;$('duration').textContent=fmt(duration);if(!dragging){$('seek').value=duration?d.position_seconds/duration*100:0;$('current').textContent=fmt(d.position_seconds)}$('connection').textContent=d.available?'PC connected':'No media session';}
-async function poll(){try{const r=await fetch('/api/status');update(await r.json())}catch(e){$('connection').textContent='Reconnecting…'}}
-setInterval(poll,1000);poll();
+async function command(url,body){try{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});if(!r.ok){const message=await r.text();$('connection').textContent=message||'Command failed';}else{setTimeout(poll,250)}}catch(e){$('connection').textContent='PC disconnected'}}
+function update(d){$('title').textContent=d.title||'Nothing playing';$('artist').textContent=[d.artist,d.album].filter(Boolean).join(' • ')||'Start music on your PC';$('state').textContent=d.status||'Idle';$('play').textContent=d.status==='Playing'?'Ⅱ':'▶';duration=d.duration_seconds||0;$('duration').textContent=fmt(duration);if(!dragging){$('seek').value=duration?d.position_seconds/duration*100:0;$('current').textContent=fmt(d.position_seconds)}$('connection').textContent=d.available?'PC connected':'No media session';if(d.artwork!==lastArtwork){lastArtwork=d.artwork||null;$('art').innerHTML=lastArtwork?'<img alt="Album artwork" src="'+lastArtwork+'">':'<div class="note">♫</div>';}}
+async function poll(){try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw new Error('status');update(await r.json())}catch(e){$('connection').textContent='Reconnecting…'}}
+function connectSocket(){if(socket&&socket.readyState===WebSocket.OPEN)return;const scheme=location.protocol==='https:'?'wss':'ws';socket=new WebSocket(scheme+'://'+location.host+'/ws');socket.onopen=()=>{$('connection').textContent='Live connection';if(retryTimer){clearTimeout(retryTimer);retryTimer=null}poll()};socket.onmessage=e=>{try{update(JSON.parse(e.data))}catch(err){}};socket.onclose=()=>{ $('connection').textContent='Reconnecting…';retryTimer=setTimeout(connectSocket,1500)};socket.onerror=()=>socket.close()}
+connectSocket();setInterval(poll,4000);poll();
 $('seek').addEventListener('input',()=>{dragging=true;$('current').textContent=fmt(Number($('seek').value)/100*duration)});
 $('seek').addEventListener('change',()=>{command('/api/seek',{position_seconds:Number($('seek').value)/100*duration});dragging=false});
 $('volume').addEventListener('input',e=>{$('volValue').textContent=e.target.value+'%';$('volIcon').textContent=Number(e.target.value)===0?'🔇':'🔊'});
