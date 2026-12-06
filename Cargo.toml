@@ -27,9 +27,6 @@ windows = { version = "0.58", features = [
   "Win32_UI_Shell_PropertiesSystem"
 ] }
 
-[build-dependencies]
-winres = "0.1"
-
 [profile.release]
 lto = true
 codegen-units = 1
